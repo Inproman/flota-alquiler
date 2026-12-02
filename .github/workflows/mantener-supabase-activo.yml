@@ -1,5 +1,5 @@
 # Supabase pausa los proyectos gratuitos tras 7 días sin uso.
-# Este aviso consulta la base de datos cada día para que nunca se pause.
+# Este aviso escribe una línea en la tabla «latidos» cada día para que nunca se pause.
 # También se reactiva a sí mismo, para que GitHub no lo apague tras 60 días sin cambios en el repositorio.
 name: Mantener Supabase activo
 
@@ -17,16 +17,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Consultar la base de datos
+      - name: Escribir un latido en la base de datos
         run: |
           URL=$(grep -oP 'url:\s*"\K[^"]+' config.js)
           KEY=$(grep -oP 'anonKey:\s*"\K[^"]+' config.js)
           for i in 1 2 3; do
-            CODE=$(curl -s -o /dev/null -w "%{http_code}" "$URL/rest/v1/maquinas?select=id&limit=1" -H "apikey: $KEY")
-            echo "Intento $i, respuesta de Supabase: $CODE"
+            CODE=$(curl -s -o /tmp/r.txt -w "%{http_code}" -X POST "$URL/rest/v1/rpc/latido" \
+              -H "apikey: $KEY" -H "Content-Type: application/json" -d '{}')
+            echo "Intento $i, latido: $CODE $(cat /tmp/r.txt)"
             [ "$CODE" = "200" ] && exit 0
+            # Si aún no se ha ejecutado actualizaciones/03_latido.sql, al menos hacer una consulta
+            curl -s -o /dev/null -w "Consulta de respaldo: %{http_code}\n" "$URL/rest/v1/maquinas?select=id&limit=1" -H "apikey: $KEY"
+            curl -s -o /dev/null -w "Auth: %{http_code}\n" "$URL/auth/v1/health" -H "apikey: $KEY"
             sleep 30
           done
+          echo "::error::Falta ejecutar actualizaciones/03_latido.sql en Supabase"
           exit 1
       - name: Mantener este aviso encendido
         if: always()
